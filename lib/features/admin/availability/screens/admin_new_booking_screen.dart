@@ -24,6 +24,8 @@ import '../../../booking/models/booking.dart';
 import '../services/admin_availability_service.dart';
 import '../../../booking/services/booking_service.dart';
 import '../../booking/screens/admin_booking_details_screen.dart';
+import '../../booking/screens/admin_bookings_screen.dart';
+import '../../dashboard/screens/admin_dashboard_screen.dart';
 import '../../customers/screens/admin_add_customer_screen.dart';
 
 enum AdminRentalType {
@@ -124,7 +126,8 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
   PricingConfig? _pricingConfigForBooking;
 
   String _customerSearch = '';
-  String _paymentMethod = 'cash';
+  // No payment is collected during booking creation; payments can be recorded later.
+  String _paymentMethod = 'pending';
   double _paidAmount = 0;
 
   // Initial payment / gateway audit details.
@@ -2314,7 +2317,7 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
       customerId: customer.customerId,
       carId: car.id,
       branchId: branch['id']?.toString() ?? '',
-      status: BookingStatus.pending,
+      status: BookingStatus.confirmed,
       paymentStatus: paymentStatus,
       pickupDateTime: _pickupDateTime,
       returnDateTime: _returnDateTime,
@@ -2389,10 +2392,26 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
 
       // Booking creation succeeded. Open the real Booking 360° screen
       // for the exact booking returned by BookingService.
-      Navigator.of(context).pushReplacement(
+      // Capture the NavigatorState while this screen is still mounted.
+      // Do not call Navigator.of(context) inside onBackToBookings: this
+      // Create Booking route is replaced below, so its State.context becomes
+      // invalid before the callback is invoked from Booking Details.
+      final appNavigator = Navigator.of(context);
+      appNavigator.pushReplacement(
         MaterialPageRoute(
           builder: (_) => AdminBookingDetailsScreen(
             booking: created,
+            // Booking Details may now be the root route. Use the captured
+            // navigator rather than this screen's disposed BuildContext.
+            onBackToBookings: () {
+              if (!appNavigator.mounted) return;
+              appNavigator.pushAndRemoveUntil(
+                MaterialPageRoute<void>(
+                  builder: (_) => const AdminBookingsScreen(),
+                ),
+                (route) => false,
+              );
+            },
           ),
         ),
       );
@@ -2425,29 +2444,38 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
     );
   }
 
+  /// Handles both the app-bar arrow and Android/system back.
+  /// Back within the wizard changes steps; at step 1, always return to the
+  /// admin dashboard rather than popping the final route and closing the app.
   void _back() {
-    if (_step <= 1) {
-      // AdminNewBookingScreen was opened from AdminDashboardScreen.
-      // Popping this route returns directly to the dashboard.
-      Navigator.of(context).pop();
+    if (!mounted) return;
+
+    if (_step > 1) {
+      setState(() => _step -= 1);
       return;
     }
 
-    setState(() {
-      _step -= 1;
-    });
+    Navigator.of(context).pushAndRemoveUntil<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const AdminDashboardScreen(),
+      ),
+      (route) => false,
+    );
   }
-
-  @override
-
-
-
-
 
   @override
   Widget build(BuildContext context) {
     print('🔥 ADMIN NEW BOOKING BUILD | step=$_step | car=${_selectedCar?.id} | packages=${_packages.length}');
-    return Scaffold(
+    return PopScope<Object?>(
+      // While inside the multi-step wizard, consume system back so it changes
+      // the wizard step instead of popping the entire screen/app.
+      // At step 1, allow a normal pop if a previous route exists.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _back();
+      },
+      child: Scaffold(
       backgroundColor: background,
       appBar: AppBar(
         backgroundColor: background,
@@ -2522,6 +2550,7 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -6178,106 +6207,13 @@ class _AdminNewBookingScreenState extends State<AdminNewBookingScreen> {
           ),
           const SizedBox(height: 14),
           _sectionCard(
-            title: 'Payment collection',
-            subtitle:
-                'Record the amount collected during booking. If payment is online, keep the gateway references with the booking ledger.',
-            child: Column(
-              children: [
-                DropdownButtonFormField<String>(
-                  value: _paymentMethod,
-                  decoration: _inputDecoration('Payment method'),
-                  items: const [
-                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                    DropdownMenuItem(value: 'upi', child: Text('UPI')),
-                    DropdownMenuItem(value: 'card', child: Text('Card')),
-                    DropdownMenuItem(value: 'online', child: Text('Razorpay / Online')),
-                    DropdownMenuItem(value: 'pending', child: Text('Pay later / Pending')),
-                  ],
-                  onChanged: (value) => setState(
-                    () => _paymentMethod = value ?? 'cash',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  initialValue:
-                      _paidAmount == 0 ? '' : _paidAmount.toStringAsFixed(2),
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: _inputDecoration('Amount collected now'),
-                  onChanged: (value) =>
-                      _paidAmount = double.tryParse(value) ?? 0,
-                ),
-                if (_paymentMethod == 'online') ...[
-                  const SizedBox(height: 14),
-                  _paymentAuditHeader(),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    decoration:
-                        _inputDecoration('Razorpay Order ID *'),
-                    onChanged: (value) => _razorpayOrderId = value.trim(),
-                  ),
-                  const SizedBox(height: 9),
-                  TextFormField(
-                    decoration:
-                        _inputDecoration('Razorpay Payment ID *'),
-                    onChanged: (value) => _razorpayPaymentId = value.trim(),
-                  ),
-                  const SizedBox(height: 9),
-                  TextFormField(
-                    decoration:
-                        _inputDecoration('Razorpay Signature *'),
-                    onChanged: (value) => _razorpaySignature = value.trim(),
-                  ),
-                  const SizedBox(height: 9),
-                  TextFormField(
-                    decoration:
-                        _inputDecoration('Gateway transaction ID'),
-                    onChanged: (value) => _gatewayTransactionId = value.trim(),
-                  ),
-                  const SizedBox(height: 9),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          decoration: _inputDecoration('Gateway status'),
-                          onChanged: (value) => _gatewayStatus = value.trim(),
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: TextFormField(
-                          decoration: _inputDecoration('Gateway method'),
-                          onChanged: (value) => _gatewayMethod = value.trim(),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 9),
-                  TextFormField(
-                    decoration: _inputDecoration(
-                      'Transaction reference (optional)',
-                    ),
-                    onChanged: (value) =>
-                        _transactionReference = value.trim(),
-                  ),
-                ] else if (_paidAmount > 0) ...[
-                  const SizedBox(height: 9),
-                  TextFormField(
-                    decoration: _inputDecoration(
-                      'Transaction / receipt reference (optional)',
-                    ),
-                    onChanged: (value) =>
-                        _transactionReference = value.trim(),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                TextFormField(
-                  initialValue: _bookingNote,
-                  maxLines: 3,
-                  decoration: _inputDecoration('Booking note (optional)'),
-                  onChanged: (value) => _bookingNote = value,
-                ),
-              ],
+            title: 'Booking note',
+            subtitle: 'Add an optional internal note for this booking.',
+            child: TextFormField(
+              initialValue: _bookingNote,
+              maxLines: 3,
+              decoration: _inputDecoration('Booking note (optional)'),
+              onChanged: (value) => _bookingNote = value,
             ),
           ),
           const SizedBox(height: 14),

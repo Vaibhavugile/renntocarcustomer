@@ -1,8 +1,14 @@
+import 'dart:io';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/config/app_config.dart';
 import '../../../customer/models/customer.dart';
+import '../../../customer/models/customer_document.dart';
 import '../../../customer/services/customer_service.dart';
+import '../../../customer/services/document_service.dart';
 
 class AdminAddCustomerScreen extends StatefulWidget {
   const AdminAddCustomerScreen({super.key});
@@ -41,6 +47,20 @@ class _AdminAddCustomerScreenState
   final _emergencyPhone = TextEditingController();
   final _relationship = TextEditingController();
 
+  final _documentService = DocumentService();
+  final _imagePicker = ImagePicker();
+  final _licenseNumber = TextEditingController();
+  final _governmentIdNumber = TextEditingController();
+
+  final Map<CustomerDocumentType, File?> _documentFrontFiles = {
+    CustomerDocumentType.drivingLicense: null,
+    CustomerDocumentType.governmentId: null,
+  };
+  final Map<CustomerDocumentType, File?> _documentBackFiles = {
+    CustomerDocumentType.drivingLicense: null,
+    CustomerDocumentType.governmentId: null,
+  };
+
   String _gender = '';
   bool _saving = false;
 
@@ -65,6 +85,8 @@ class _AdminAddCustomerScreenState
     _emergencyName.dispose();
     _emergencyPhone.dispose();
     _relationship.dispose();
+    _licenseNumber.dispose();
+    _governmentIdNumber.dispose();
 
     super.dispose();
   }
@@ -129,6 +151,23 @@ class _AdminAddCustomerScreenState
         'Enter a valid phone number.',
       );
       return;
+    }
+
+    // If an admin starts uploading a document, require its number and
+    // both sides before creating the customer account.
+    for (final type in CustomerDocumentType.values) {
+      final front = _documentFrontFiles[type];
+      final back = _documentBackFiles[type];
+      final number = _documentNumberController(type).text.trim();
+      final started = front != null || back != null || number.isNotEmpty;
+      if (!started) continue;
+
+      if (number.isEmpty || front == null || back == null) {
+        _showError(
+          'For ${_documentTypeLabel(type)}, enter the document number and upload both front and back images.',
+        );
+        return;
+      }
     }
 
     setState(() {
@@ -256,6 +295,39 @@ class _AdminAddCustomerScreenState
         customer: customer,
       );
 
+      // --------------------------------------------------------
+      // STEP 5
+      // Upload any documents added by the admin and mark each
+      // uploaded document as verified.
+      // --------------------------------------------------------
+      final adminId = FirebaseAuth.instance.currentUser?.uid ?? 'admin';
+      for (final type in CustomerDocumentType.values) {
+        final front = _documentFrontFiles[type];
+        final back = _documentBackFiles[type];
+        final number = _documentNumberController(type).text.trim();
+
+        if (front == null || back == null || number.isEmpty) {
+          continue;
+        }
+
+        final savedDocument = await _documentService.saveDocument(
+          tenantId: _tenantId,
+          customerId: customerId,
+          type: type,
+          documentNumber: number,
+          frontFile: front,
+          backFile: back,
+          admin: true,
+        );
+
+        await _documentService.verifyDocument(
+          tenantId: _tenantId,
+          customerId: customerId,
+          documentId: savedDocument.documentId,
+          adminId: adminId,
+        );
+      }
+
       if (!mounted) {
         return;
       }
@@ -301,6 +373,221 @@ class _AdminAddCustomerScreenState
         ),
       );
     }
+  }
+
+  TextEditingController _documentNumberController(
+    CustomerDocumentType type,
+  ) {
+    return type == CustomerDocumentType.drivingLicense
+        ? _licenseNumber
+        : _governmentIdNumber;
+  }
+
+  String _documentTypeLabel(CustomerDocumentType type) {
+    return type == CustomerDocumentType.drivingLicense
+        ? 'Driving License'
+        : 'Government ID';
+  }
+
+  Future<void> _pickDocumentImage(
+    CustomerDocumentType type,
+    bool front,
+  ) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Upload ${front ? 'front' : 'back'} side',
+                style: const TextStyle(
+                  color: heading,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined, color: primary),
+                title: const Text('Take photo'),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined, color: primary),
+                title: const Text('Choose from gallery'),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (source == null) return;
+
+    try {
+      final image = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1800,
+        maxHeight: 1800,
+      );
+      if (image == null || !mounted) return;
+
+      setState(() {
+        if (front) {
+          _documentFrontFiles[type] = File(image.path);
+        } else {
+          _documentBackFiles[type] = File(image.path);
+        }
+      });
+    } catch (e) {
+      _showError('Unable to select document image. Please try again.');
+    }
+  }
+
+  Widget _documentUploadTile(
+    CustomerDocumentType type,
+    bool front,
+  ) {
+    final file = front
+        ? _documentFrontFiles[type]
+        : _documentBackFiles[type];
+    final label = front ? 'Front side' : 'Back side';
+
+    return Expanded(
+      child: InkWell(
+        onTap: _saving ? null : () => _pickDocumentImage(type, front),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 112),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: file == null ? const Color(0xFFF8FAF9) : softAccent,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: file == null ? border : primary,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                file == null
+                    ? Icons.cloud_upload_outlined
+                    : Icons.check_circle_rounded,
+                color: primary,
+                size: 26,
+              ),
+              const SizedBox(height: 7),
+              Text(
+                file == null ? label : '$label selected',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: heading,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                file == null ? 'Tap to upload' : 'Tap to replace',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: body, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDocumentUploadCard(CustomerDocumentType type) {
+    final isLicense = type == CustomerDocumentType.drivingLicense;
+    final controller = _documentNumberController(type);
+    final label = _documentTypeLabel(type);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isLicense ? Icons.badge_outlined : Icons.credit_card_outlined,
+                color: primary,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: heading,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const Icon(Icons.verified_user_outlined, color: primary, size: 18),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: controller,
+            enabled: !_saving,
+            textInputAction: TextInputAction.next,
+            decoration: _dec(
+              '$label number',
+              hint: isLicense ? 'Enter driving license number' : 'Enter government ID number',
+              prefixIcon: const Icon(Icons.numbers_rounded, color: primary),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _documentUploadTile(type, true),
+              const SizedBox(width: 10),
+              _documentUploadTile(type, false),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Documents uploaded by the admin will be marked as verified.',
+            style: TextStyle(color: body, fontSize: 11, height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentsSection() {
+    return _sectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle(
+            'Documents & KYC',
+            'Optional. Upload the front and back of each document. Admin-uploaded documents are marked verified.',
+          ),
+          _buildDocumentUploadCard(CustomerDocumentType.drivingLicense),
+          _buildDocumentUploadCard(CustomerDocumentType.governmentId),
+        ],
+      ),
+    );
   }
 
   // ============================================================
@@ -950,6 +1237,12 @@ class _AdminAddCustomerScreenState
                 ],
               ),
             ),
+
+            // ----------------------------------------------------
+            // DOCUMENTS & KYC
+            // ----------------------------------------------------
+
+            _buildDocumentsSection(),
 
             // ----------------------------------------------------
             // CREATE BUTTON

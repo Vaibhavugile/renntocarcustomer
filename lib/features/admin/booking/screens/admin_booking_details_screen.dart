@@ -47,6 +47,7 @@ class AdminBookingDetailsScreen extends StatefulWidget {
     required this.booking,
     this.onBookingChanged,
     this.onOpenCustomer,
+    this.onBackToBookings,
   });
 
   final Booking booking;
@@ -56,6 +57,10 @@ class AdminBookingDetailsScreen extends StatefulWidget {
 
   /// Optional navigation hook to the existing Admin Customer Details screen.
   final ValueChanged<Customer>? onOpenCustomer;
+
+  /// Optional fallback for flows that replace the bookings route with this
+  /// screen. Pass a callback that returns to the existing bookings screen.
+  final VoidCallback? onBackToBookings;
 
   @override
   State<AdminBookingDetailsScreen> createState() =>
@@ -418,7 +423,7 @@ class _AdminBookingDetailsScreenState
       _booking.status == BookingStatus.pickupPending;
 
   bool get _canPreparePickup =>
-      _booking.status == BookingStatus.confirmed && _pickupDue;
+      _booking.status == BookingStatus.confirmed;
 
   bool get _canOpenPickupPending =>
       _booking.status == BookingStatus.pickupPending;
@@ -471,10 +476,6 @@ class _AdminBookingDetailsScreenState
 
       if (_booking.status != BookingStatus.confirmed) {
         throw Exception('Booking changed state. Refresh and try again.');
-      }
-
-      if (!_pickupDue) {
-        throw Exception('Pickup is not due yet.');
       }
 
       await _bookingService.updateBookingStatusForAdmin(
@@ -593,7 +594,7 @@ class _AdminBookingDetailsScreenState
       confirmText: 'Cancel Booking',
     );
 
-    if (reason == null) return;
+    if (!mounted || reason == null) return;
 
     await _runAction(
       successMessage: 'Booking cancelled.',
@@ -936,64 +937,21 @@ class _AdminBookingDetailsScreenState
     required String title,
     required String hint,
     required String confirmText,
-  }) async {
-    final controller = TextEditingController();
-
-    final result = await showDialog<String>(
+  }) {
+    return showDialog<String>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: card,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-          ),
-          title: _text(title, size: 18, weight: FontWeight.w900),
-          content: TextField(
-            controller: controller,
-            maxLines: 4,
-            decoration: InputDecoration(
-              hintText: hint,
-              filled: true,
-              fillColor: background,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: border),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: _text('Back', color: muted, weight: FontWeight.w800),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final value = controller.text.trim();
-                if (value.isEmpty) return;
-                Navigator.pop(context, value);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: danger,
-                elevation: 0,
-              ),
-              child: _text(
-                confirmText,
-                color: Colors.white,
-                weight: FontWeight.w800,
-              ),
-            ),
-          ],
-        );
-      },
+      useRootNavigator: true,
+      builder: (_) => _AdminBookingReasonDialog(
+        title: title,
+        hint: hint,
+        confirmText: confirmText,
+        cardColor: card,
+        backgroundColor: background,
+        mutedColor: muted,
+        borderColor: border,
+        dangerColor: danger,
+      ),
     );
-
-    controller.dispose();
-    return result;
   }
 
   // ============================================================
@@ -1002,6 +960,23 @@ class _AdminBookingDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final canPopNormally = Navigator.of(context).canPop();
+
+    return PopScope<void>(
+      // Allow Flutter's normal back gesture when a previous route exists.
+      // If this screen is the root route, intercept back so the app does not
+      // close; use the same fallback navigation as the AppBar back button.
+      canPop: canPopNormally,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && mounted) {
+          _handleBackNavigation();
+        }
+      },
+      child: _buildBookingDetailsContent(),
+    );
+  }
+
+  Widget _buildBookingDetailsContent() {
     if (_loading) {
       return Scaffold(
         backgroundColor: background,
@@ -1050,7 +1025,6 @@ class _AdminBookingDetailsScreenState
       ),
     );
   }
-
 
   String get _customerPhoneForContact {
     final raw = _booking.customerPhone.trim().isNotEmpty
@@ -2037,13 +2011,44 @@ class _AdminBookingDetailsScreenState
     }
   }
 
+  void _handleBackNavigation() {
+    final navigator = Navigator.of(context);
+
+    // Normal flow: details was pushed on top of the bookings screen.
+    if (navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+
+    // Fallback for flows that opened/replaced the details screen as the root.
+    // The caller must provide this callback because this screen cannot safely
+    // construct AdminBookingsScreen without its required configuration.
+    final callback = widget.onBackToBookings;
+    if (callback != null) {
+      callback();
+      return;
+    }
+
+    _showMessage(
+      'Bookings screen is not available in this navigation stack. '
+      'Open details with onBackToBookings wired from the Create Booking flow.',
+      error: true,
+    );
+  }
+
   PreferredSizeWidget _appBar() {
     return AppBar(
       backgroundColor: card,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: false,
-      titleSpacing: 18,
+      automaticallyImplyLeading: false,
+      leading: IconButton(
+        tooltip: 'Back to Bookings',
+        onPressed: _handleBackNavigation,
+        icon: const Icon(Icons.arrow_back_rounded, color: heading),
+      ),
+      titleSpacing: 8,
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2636,18 +2641,6 @@ class _AdminBookingDetailsScreenState
           Icons.key_rounded,
           blue,
           _actionBusy ? null : _preparePickup,
-        ),
-      );
-    } else if (_booking.status == BookingStatus.confirmed) {
-      result.add(
-        _disabledAction(
-          'Pickup Scheduled',
-          _pickupDue
-              ? 'Pickup is due, but another verification is currently required.'
-              : 'Pickup action becomes available when the scheduled pickup time is reached.',
-          _pickupDue
-              ? Icons.verified_user_outlined
-              : Icons.schedule_rounded,
         ),
       );
     }
@@ -7201,6 +7194,111 @@ class _PaymentEditDialogState extends State<_PaymentEditDialog> {
             elevation: 0,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+
+/// Owns its TextEditingController for the full lifetime of the dialog route.
+/// This prevents disposing the controller while the closing transition is
+/// still rebuilding the TextField.
+class _AdminBookingReasonDialog extends StatefulWidget {
+  const _AdminBookingReasonDialog({
+    required this.title,
+    required this.hint,
+    required this.confirmText,
+    required this.cardColor,
+    required this.backgroundColor,
+    required this.mutedColor,
+    required this.borderColor,
+    required this.dangerColor,
+  });
+
+  final String title;
+  final String hint;
+  final String confirmText;
+  final Color cardColor;
+  final Color backgroundColor;
+  final Color mutedColor;
+  final Color borderColor;
+  final Color dangerColor;
+
+  @override
+  State<_AdminBookingReasonDialog> createState() =>
+      _AdminBookingReasonDialogState();
+}
+
+class _AdminBookingReasonDialogState extends State<_AdminBookingReasonDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final outline = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: widget.borderColor),
+    );
+
+    return AlertDialog(
+      backgroundColor: widget.cardColor,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text(
+        widget.title,
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+      ),
+      content: TextField(
+        controller: _controller,
+        maxLines: 4,
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          filled: true,
+          fillColor: widget.backgroundColor,
+          border: outline,
+          enabledBorder: outline,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+          child: Text(
+            'Back',
+            style: TextStyle(
+              color: widget.mutedColor,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final value = _controller.text.trim();
+            if (value.isEmpty) return;
+            Navigator.of(context, rootNavigator: true).pop(value);
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: widget.dangerColor,
+            elevation: 0,
+          ),
+          child: Text(
+            widget.confirmText,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
       ],

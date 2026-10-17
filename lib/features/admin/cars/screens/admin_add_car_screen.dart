@@ -9,7 +9,8 @@ import '../../../cars/models/car.dart';
 import '../../../cars/services/car_service.dart';
 import '../../../pricing/models/pricing_profile.dart';
 import '../../../pricing/services/pricing_profile_service.dart';
-
+import '../../../../models/branch.dart';
+import '../../../branches/services/branch_service.dart';
 class AdminAddCarScreen extends StatefulWidget {
   const AdminAddCarScreen({
     super.key,
@@ -97,10 +98,6 @@ class _AdminAddCarScreenState
       TextEditingController();
 
   final TextEditingController
-      _branchIdsController =
-      TextEditingController();
-
-  final TextEditingController
       _sortOrderController =
       TextEditingController(
     text: '0',
@@ -126,7 +123,11 @@ class _AdminAddCarScreenState
   bool _isActive = true;
 
   bool _saving = false;
+List<Branch> _branches = [];
+final Set<String> _selectedBranchIds = <String>{};
 
+bool _isBranchLoading = true;
+String? _branchLoadError;
   // ============================================================
   // PRICING
   // ============================================================
@@ -169,12 +170,55 @@ class _AdminAddCarScreenState
     super.initState();
 
     _loadPricingProfiles();
+    _loadBranches();
   }
 
   // ============================================================
   // PRICING
   // ============================================================
+Future<void> _loadBranches() async {
+  if (_tenantId.trim().isEmpty) {
+    if (!mounted) return;
 
+    setState(() {
+      _isBranchLoading = false;
+      _branchLoadError = 'Tenant configuration is missing.';
+    });
+    return;
+  }
+
+  setState(() {
+    _isBranchLoading = true;
+    _branchLoadError = null;
+  });
+
+  try {
+    final branches = await BranchService.instance
+        .getAllBranches(_tenantId);
+
+    if (!mounted) return;
+
+    setState(() {
+      _branches = branches
+          .where((branch) => branch.isActive)
+          .toList()
+        ..sort(
+          (a, b) => a.name.toLowerCase().compareTo(
+                b.name.toLowerCase(),
+              ),
+        );
+
+      _isBranchLoading = false;
+    });
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _isBranchLoading = false;
+      _branchLoadError = 'Unable to load branches. Please retry.';
+    });
+  }
+}
   Future<void> _loadPricingProfiles() async {
     final tenantId = _tenantId.trim();
 
@@ -223,7 +267,89 @@ class _AdminAddCarScreenState
       });
     }
   }
+Future<void> _showBranchSelector() async {
+  if (_branches.isEmpty) return;
 
+  final tempSelected = Set<String>.from(_selectedBranchIds);
+
+  final result = await showModalBottomSheet<Set<String>>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(22),
+      ),
+    ),
+    builder: (sheetContext) {
+      return StatefulBuilder(
+        builder: (context, setSheetState) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Select branches',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: _branches.map((branch) {
+                        return CheckboxListTile(
+                          value: tempSelected.contains(branch.id),
+                          title: Text(branch.name),
+                          subtitle: Text(branch.city),
+                          activeColor: const Color(0xFF0F766E),
+                          onChanged: (checked) {
+                            setSheetState(() {
+                              if (checked == true) {
+                                tempSelected.add(branch.id);
+                              } else {
+                                tempSelected.remove(branch.id);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(
+                          sheetContext,
+                          tempSelected,
+                        );
+                      },
+                      child: const Text('Confirm selection'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+
+  if (result == null || !mounted) return;
+
+  setState(() {
+    _selectedBranchIds
+      ..clear()
+      ..addAll(result);
+  });
+}
   Future<void> _selectPricingProfile() async {
     final selected =
         await showModalBottomSheet<PricingProfile>(
@@ -663,6 +789,97 @@ class _AdminAddCarScreenState
     }
   }
 
+Widget _buildBranchSection() {
+  final selectedBranches = _branches
+      .where((branch) => _selectedBranchIds.contains(branch.id))
+      .toList();
+
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text(
+        'Branches',
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      const SizedBox(height: 8),
+
+      InkWell(
+        onTap: _isBranchLoading || _saving
+            ? null
+            : _branchLoadError != null
+                ? _loadBranches
+                : _showBranchSelector,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAF9),
+            border: Border.all(
+              color: const Color(0xFFE5EBE9),
+            ),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.storefront_outlined,
+                color: Color(0xFF0F766E),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _isBranchLoading
+                      ? 'Loading branches...'
+                      : _branchLoadError ??
+                          (selectedBranches.isEmpty
+                              ? 'Select branches'
+                              : selectedBranches
+                                  .map((branch) => branch.name)
+                                  .join(', ')),
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              if (_isBranchLoading)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                  ),
+                )
+              else
+                const Icon(Icons.keyboard_arrow_down),
+            ],
+          ),
+        ),
+      ),
+
+      if (selectedBranches.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: selectedBranches.map((branch) {
+            return Chip(
+              label: Text(branch.name),
+              onDeleted: _saving
+                  ? null
+                  : () {
+                      setState(() {
+                        _selectedBranchIds.remove(branch.id);
+                      });
+                    },
+            );
+          }).toList(),
+        ),
+      ],
+    ],
+  );
+}
   void _removeImage(int index) {
     if (_saving) return;
 
@@ -751,10 +968,7 @@ class _AdminAddCarScreenState
         _featuresController.text,
       );
 
-      final branchIds =
-          _parseList(
-        _branchIdsController.text,
-      );
+    final branchIds = _selectedBranchIds.toList();
 
       final selectedProfile =
           _selectedPricingProfile;
@@ -1056,7 +1270,6 @@ class _AdminAddCarScreenState
     _pricingProfileController.dispose();
     _descriptionController.dispose();
     _featuresController.dispose();
-    _branchIdsController.dispose();
     _sortOrderController.dispose();
 
     super.dispose();
@@ -2395,52 +2608,6 @@ class _AdminAddCarScreenState
           child:
               Text(
             'Separate multiple features with commas.',
-            style:
-                GoogleFonts.manrope(
-              fontSize:
-                  9.5,
-              fontWeight:
-                  FontWeight.w500,
-              color:
-                  muted,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ============================================================
-  // BRANCH
-  // ============================================================
-
-  Widget _buildBranchSection() {
-    return Column(
-      children: [
-        _textField(
-          controller:
-              _branchIdsController,
-          label:
-              'Branch IDs',
-          hint:
-              'branch_001, branch_002',
-          icon:
-              Icons
-                  .storefront_outlined,
-          maxLines:
-              2,
-        ),
-
-        const SizedBox(
-          height: 7,
-        ),
-
-        Align(
-          alignment:
-              Alignment.centerLeft,
-          child:
-              Text(
-            'Enter Firebase branch IDs separated by commas.',
             style:
                 GoogleFonts.manrope(
               fontSize:

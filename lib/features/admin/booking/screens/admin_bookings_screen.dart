@@ -10,6 +10,7 @@ import '../../../../core/config/app_config.dart';
 import '../../../booking/models/booking.dart';
 import '../../../booking/services/booking_service.dart';
 import 'admin_booking_details_screen.dart';
+import '../../dashboard/screens/admin_dashboard_screen.dart';
 
 /// Admin Bookings Command Center
 ///
@@ -68,6 +69,24 @@ enum _BookingSearchField {
 }
 
 class _AdminBookingsScreenState extends State<AdminBookingsScreen> with WidgetsBindingObserver {
+  Future<void> _handleSystemBackToDashboard() async {
+    final navigator = Navigator.of(context);
+
+    // If Dashboard is underneath Bookings, simply return to it.
+    if (navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+
+    // Fallback for cases where the Create Booking flow has accidentally
+    // made Bookings the root route: return to Dashboard instead of exiting.
+    await navigator.pushReplacement<void, void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const AdminDashboardScreen(),
+      ),
+    );
+  }
+
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -1459,7 +1478,14 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> with WidgetsB
     final isMobile = width < 720;
     final isTablet = width >= 720 && width < 1100;
 
-    return Scaffold(
+    return PopScope<Object?>(
+      canPop: Navigator.of(context).canPop(),
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _handleSystemBackToDashboard();
+        }
+      },
+      child: Scaffold(
       backgroundColor: _BookingColors.background,
       body: SafeArea(
         child: RefreshIndicator(
@@ -1517,6 +1543,7 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> with WidgetsB
             ],
           ),
         ),
+      ),
       ),
     );
   }
