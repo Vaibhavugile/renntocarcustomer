@@ -282,6 +282,33 @@ class CustomerService {
     }
   }
 
+Future<void> deleteCurrentCustomerAccount({
+  required String tenantId,
+}) async {
+  final user = _auth.currentUser;
+
+  if (user == null) {
+    throw Exception('Please login again.');
+  }
+
+  // Delete only the customer's profile document.
+  // Do not touch bookings or payment records.
+  await _customers(tenantId).doc(user.uid).delete();
+
+  // Delete Firebase Authentication account.
+  try {
+    await user.delete();
+  } on FirebaseAuthException catch (e) {
+    if (e.code == 'requires-recent-login') {
+      throw Exception(
+        'Please login again to confirm account deletion.',
+      );
+    }
+    rethrow;
+  }
+}
+
+
   // ============================================================
   // ADMIN GET ALL CUSTOMERS
   // ============================================================

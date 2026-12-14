@@ -48,6 +48,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _gender = '';
   bool _loading = true;
   bool _saving = false;
+  bool _deleting = false;
 
   @override
   void initState() {
@@ -398,6 +399,295 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _confirmDeleteAccount() async {
+    if (_deleting || _saving) return;
+
+    FocusScope.of(context).unfocus();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(26),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 32,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF1F2),
+                    borderRadius: BorderRadius.circular(19),
+                  ),
+                  child: const Icon(
+                    Icons.delete_forever_rounded,
+                    color: Color(0xFFDC2626),
+                    size: 29,
+                  ),
+                ),
+                const SizedBox(height: 17),
+                Text(
+                  'Delete your account?',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.manrope(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    color: heading,
+                    letterSpacing: -0.35,
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  'This permanently removes your Rentocar customer profile '
+                  'and personal details. Your existing bookings and payment '
+                  'history will not be deleted.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.manrope(
+                    fontSize: 12.5,
+                    height: 1.55,
+                    fontWeight: FontWeight.w500,
+                    color: body,
+                  ),
+                ),
+                const SizedBox(height: 21),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: OutlinedButton(
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(false),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: body,
+                            side: const BorderSide(color: border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Text(
+                            'Keep account',
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: ElevatedButton(
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(true),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFDC2626),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Text(
+                            'Delete account',
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deleting = true);
+
+    try {
+      await _customerService.deleteCurrentCustomerAccount(
+        tenantId: _tenantId,
+      );
+
+      if (!mounted) return;
+
+      // The app's Firebase auth-state listener should now route the
+      // signed-out user to the login screen.
+      _showMessage('Your account has been deleted successfully.');
+    } catch (e) {
+      if (!mounted) return;
+
+      final message = e.toString().replaceFirst('Exception: ', '');
+      _showMessage(message, isError: true);
+      setState(() => _deleting = false);
+    }
+  }
+
+  Widget _buildDeleteAccountSection() {
+    return Container(
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: const Color(0xFFFECACA),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF991B1B).withValues(alpha: 0.035),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF1F2),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.shield_outlined,
+                  color: Color(0xFFDC2626),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Account & privacy',
+                      style: GoogleFonts.manrope(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: heading,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Manage your Rentocar account',
+                      style: GoogleFonts.manrope(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: muted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF8F8),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.info_outline_rounded,
+                  color: Color(0xFFB91C1C),
+                  size: 17,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    'Deleting your account removes your customer profile '
+                    'and personal details. Your existing bookings and '
+                    'payment history are retained.',
+                    style: GoogleFonts.manrope(
+                      fontSize: 10.5,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF7F1D1D),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 49,
+            child: OutlinedButton.icon(
+              onPressed: (_saving || _deleting)
+                  ? null
+                  : _confirmDeleteAccount,
+              icon: _deleting
+                  ? const SizedBox(
+                      width: 17,
+                      height: 17,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFFDC2626),
+                      ),
+                    )
+                  : const Icon(
+                      Icons.delete_outline_rounded,
+                      size: 18,
+                    ),
+              label: Text(
+                _deleting ? 'Deleting account...' : 'Delete my account',
+                style: GoogleFonts.manrope(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFDC2626),
+                disabledForegroundColor:
+                    const Color(0xFFDC2626).withValues(alpha: 0.5),
+                side: const BorderSide(
+                  color: Color(0xFFFCA5A5),
+                  width: 1.1,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showMessage(
     String message, {
     bool isError = false,
@@ -665,6 +955,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                       ),
                     ),
+                    const SizedBox(height: 18),
+                    _buildDeleteAccountSection(),
+                    const SizedBox(height: 12),
                   ],
                 ),
               ),
